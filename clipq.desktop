@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=clipq
+Comment=Search and review clipboard history
+Exec=clipq
+Icon=edit-paste
+Categories=Utility;Qt;
+StartupWMClass=clipq
