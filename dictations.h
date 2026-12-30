@@ -1,4 +1,5 @@
 #pragma once
+#include "display_time.h"
 #include "store.h"
 
 // Use Kol's read-only CLI. Search terms never leave this process.
@@ -8,7 +9,7 @@ class Dictations final : public QDialog {
     QListWidget rows;
     QPlainTextEdit body;
     QPushButton more{"Load older"}, copy{"Copy text"}, reveal{"Reveal"};
-    QLabel info;
+    QLabel info, timestamp;
     int offset = 0;
     int generation = 0;
     QString transcript;
@@ -50,12 +51,11 @@ class Dictations final : public QDialog {
                 auto id = obj["id"].toString();
                 if (!QRegularExpression("^[A-Za-z0-9_-]{1,80}$").match(id).hasMatch() || title.isEmpty())
                     continue;
-                auto date = QDateTime::fromMSecsSinceEpoch(obj["created"].toInteger())
-                                .toString("MMM d, yyyy   hh:mm");
                 auto label = risk(title, true).isEmpty() ? title.left(100) : QString("Hidden preview");
-                auto item = new QListWidgetItem(label + "\n" + date, &rows);
+                auto item = new QListWidgetItem(label, &rows);
+                item->setData(Qt::UserRole + 1, obj["created"].toInteger());
                 item->setData(Qt::UserRole, id);
-                item->setSizeHint({0, 62});
+                item->setSizeHint({0, 44});
             }
             more.setEnabled(true);
             more.setVisible(page.size() == 50);
@@ -72,6 +72,8 @@ class Dictations final : public QDialog {
     }
     void reset() {
         ++generation;
+        timestamp.clear();
+        timestamp.hide();
         transcript.clear();
         body.clear();
         copy.setEnabled(false);
@@ -92,7 +94,13 @@ class Dictations final : public QDialog {
         layout->addWidget(&search);
         auto splitter = new QSplitter;
         splitter->addWidget(&rows);
-        splitter->addWidget(&body);
+        auto preview = new QWidget;
+        auto column = new QVBoxLayout(preview);
+        column->setContentsMargins(0, 0, 0, 0);
+        timestamp.setObjectName("dictationTime");
+        column->addWidget(&timestamp);
+        column->addWidget(&body, 1);
+        splitter->addWidget(preview);
         splitter->setSizes({380, 520});
         layout->addWidget(splitter);
         body.setReadOnly(true);
@@ -113,6 +121,11 @@ class Dictations final : public QDialog {
             reset();
             if (!item)
                 return;
+            auto created = item->data(Qt::UserRole + 1).toLongLong();
+            if (created > 0) {
+                timestamp.setText(previewTime(created));
+                timestamp.show();
+            }
             int request = generation;
             fetch({"show", item->data(Qt::UserRole).toString()}, [this, request](QJsonValue v) {
                 if (request != generation)

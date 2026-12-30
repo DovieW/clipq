@@ -1,4 +1,5 @@
 #include "dictations.h"
+#include "display_time.h"
 #include "store.h"
 #include "wayland.h"
 #include <QLocalServer>
@@ -9,10 +10,6 @@
 
 QString sizeLabel(qint64 bytes) {
     return QLocale().formattedDataSize(bytes, 1);
-}
-QString stamp(qint64 ms) {
-    auto t = QDateTime::fromMSecsSinceEpoch(ms);
-    return t.toString(t.date() == QDate::currentDate() ? "hh:mm" : "MMM d, yyyy  hh:mm");
 }
 class Preview : public QLabel {
     QPixmap original;
@@ -99,6 +96,7 @@ class Window : public QWidget {
         side->setObjectName("side");
         auto layout = new QVBoxLayout(side);
         layout->setContentsMargins(16, 16, 16, 16);
+        meta.setWordWrap(true);
         layout->addWidget(&meta);
         layout->addWidget(&pane, 1);
         pane.addWidget(&empty);
@@ -262,9 +260,7 @@ class Window : public QWidget {
         search.setFocus();
         search.selectAll();
     }
-    void updateStatus() {
-        status.setText(!working ? "Recorder unavailable" : paused ? "Paused" : "●  Recording locally");
-    }
+    void updateStatus() { status.setText(!working ? "Recorder unavailable" : paused ? "Paused" : ""); }
     void sizeRows() {
         int h = slider.value();
         list.setIconSize({h - 12, h - 12});
@@ -279,11 +275,14 @@ class Window : public QWidget {
         auto rows = store.find(search.text(), filter.currentIndex() ? filter.currentText() : QString(),
                                review.isChecked(), order.currentIndex(), list.count());
         for (auto& c : rows) {
-            auto title = c.reason.isEmpty() ? c.text.simplified() : c.reason + "  ·  Hidden";
-            auto item = new QListWidgetItem(
-                title + "\n" + c.type + "    " + sizeLabel(c.bytes) + "    " + stamp(c.time), &list);
+            const auto title = !c.reason.isEmpty() ? QString("Hidden clip")
+                               : c.type == "Image" ? QString()
+                                                   : c.text.simplified();
+            auto item = new QListWidgetItem(title, &list);
+            if (c.type == "Image")
+                item->setData(Qt::AccessibleTextRole, "Image");
             item->setData(Qt::UserRole, c.id);
-            if (!c.thumb.isEmpty()) {
+            if (c.reason.isEmpty() && !c.thumb.isEmpty()) {
                 QPixmap pix;
                 pix.loadFromData(c.thumb);
                 item->setIcon(pix);
@@ -304,8 +303,9 @@ class Window : public QWidget {
         erase.setEnabled(!selected.empty());
         reveal.setVisible(hidden);
         copy.setEnabled(current.id && !hidden);
+        const auto format = current.type == "Image" ? current.text : current.type;
         meta.setText(current.id
-                         ? current.type + "    " + sizeLabel(current.bytes) + "    " + stamp(current.time)
+                         ? format + "    " + sizeLabel(current.bytes) + "    " + previewTime(current.time)
                          : "Preview");
         pane.setCurrentWidget(&empty);
         text.clear();
@@ -327,7 +327,6 @@ class Window : public QWidget {
             p.loadFromData(current.data);
             image.setImage(p);
             pane.setCurrentWidget(&image);
-            meta.setText(current.text + "    " + sizeLabel(current.bytes));
         } else {
             text.setPlainText(current.text.left(200000));
             pane.setCurrentWidget(&text);
@@ -417,6 +416,18 @@ int selfTest(QString screenshot) {
         w.show();
         qApp->processEvents();
         VERIFY(w.pane.currentWidget() == &w.image)
+        VERIFY(w.status.text().isEmpty())
+        VERIFY(w.list.item(0)->text().isEmpty() && !w.list.item(0)->icon().isNull())
+        VERIFY(w.list.item(1)->text() == "Meet at the north entrance")
+        VERIFY(w.meta.text().contains("PNG") && w.meta.text().contains(previewTime(w.current.time)))
+        const QDate day(2020, 1, 1);
+        VERIFY(previewTime(QDateTime(day, QTime(0, 5)).toMSecsSinceEpoch()).endsWith("12:05 AM"))
+        VERIFY(previewTime(QDateTime(day, QTime(12, 0)).toMSecsSinceEpoch()).endsWith("12:00 PM"))
+        VERIFY(previewTime(QDateTime(day, QTime(15, 7)).toMSecsSinceEpoch()).endsWith("3:07 PM"))
+        w.pause.click();
+        VERIFY(w.status.text() == "Paused")
+        w.pause.click();
+        VERIFY(w.status.text().isEmpty())
         if (!screenshot.isEmpty())
             VERIFY(w.grab().save(screenshot))
         w.review.click();
@@ -452,7 +463,7 @@ int main(int argc, char** argv) {
     umask(0077);
 #endif
     if (argc == 2 && QByteArray(argv[1]) == "--version") {
-        puts("clipq 0.1.1");
+        puts("clipq 0.1.2");
         return 0;
     }
     if (argc == 2 && QByteArray(argv[1]) == "--help") {
@@ -481,7 +492,7 @@ int main(int argc, char** argv) {
     Application app(argc, argv);
     app.setApplicationName("clipq");
     app.setOrganizationName("clipq");
-    app.setApplicationVersion("0.1.1");
+    app.setApplicationVersion("0.1.2");
     app.setDesktopFileName("clipq");
     try {
         QString action = app.arguments().value(1, "show");

@@ -9,7 +9,7 @@ A native clipboard history app for KDE Wayland. Search text, browse images and r
 Download the [Debian package](https://github.com/DovieW/clipq/releases/latest) and run these commands from the download folder.
 
 ```sh
-sudo apt install ./clipq_0.1.1_amd64.deb
+sudo apt install ./clipq_0.1.2_amd64.deb
 clipq
 ```
 
