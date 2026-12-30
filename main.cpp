@@ -30,6 +30,13 @@ class Preview : public QLabel {
     }
 };
 
+// Qt reports available desktop geometry in device-independent pixels.
+static QSize pickerSize(QSize available, int clips) {
+    int width = qBound(600, qRound(available.width() * 0.39), 720);
+    int height = qBound(330, qRound(available.height() * 0.41), 420);
+    return QSize(width, clips <= 2 ? 320 : height).boundedTo(available);
+}
+
 class Window : public QWidget {
   public:
     Store& store;
@@ -51,16 +58,16 @@ class Window : public QWidget {
     Clip current;
     explicit Window(Store& s, bool test = false) : store(s) {
         setWindowTitle("clipq");
-        setMinimumSize(790, 490);
-        resize(1080, 700);
+        setMinimumSize(560, 300);
+        resize(pickerSize(screen()->availableSize(), s.count()));
         auto base = new QVBoxLayout(this);
-        base->setContentsMargins(22, 18, 22, 16);
-        base->setSpacing(14);
+        base->setContentsMargins(12, 10, 12, 10);
+        base->setSpacing(8);
         auto top = new QHBoxLayout;
         auto brand =
-            new QLabel("<span style='font-size:25px;font-weight:700;color:#75e3ca'>clipq</span>");
+            new QLabel("<span style='font-size:21px;font-weight:700;color:#75e3ca'>clipq</span>");
         top->addWidget(brand);
-        top->addSpacing(12);
+        top->addSpacing(4);
         top->addWidget(&status);
         top->addStretch();
         auto kol = QStandardPaths::findExecutable(
@@ -86,7 +93,7 @@ class Window : public QWidget {
         tools->addWidget(&order);
         base->addLayout(tools);
         auto split = new QSplitter;
-        split->setHandleWidth(12);
+        split->setHandleWidth(8);
         list.setSelectionMode(QAbstractItemView::ExtendedSelection);
         list.setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         list.setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
@@ -95,7 +102,7 @@ class Window : public QWidget {
         auto side = new QFrame;
         side->setObjectName("side");
         auto layout = new QVBoxLayout(side);
-        layout->setContentsMargins(16, 16, 16, 16);
+        layout->setContentsMargins(10, 10, 10, 10);
         meta.setWordWrap(true);
         layout->addWidget(&meta);
         layout->addWidget(&pane, 1);
@@ -112,7 +119,7 @@ class Window : public QWidget {
         actions->addWidget(&copy);
         layout->addLayout(actions);
         split->addWidget(side);
-        split->setSizes({440, 600});
+        split->setSizes({300, 360});
         split->setChildrenCollapsible(false);
         base->addWidget(split, 1);
         auto foot = new QHBoxLayout;
@@ -120,10 +127,10 @@ class Window : public QWidget {
         foot->addWidget(&more);
         foot->addStretch();
         foot->addWidget(new QLabel("Row size"));
-        slider.setRange(44, 144);
-        slider.setValue(test ? 76 : prefs.value("rowSize", 76).toInt());
+        slider.setRange(32, 144);
+        slider.setValue(test ? 46 : prefs.value("rowSize", 46).toInt());
         slider.setAccessibleName("History row size");
-        slider.setFixedWidth(126);
+        slider.setFixedWidth(98);
         foot->addWidget(&slider);
         base->addLayout(foot);
         review.setCheckable(true);
@@ -133,18 +140,18 @@ class Window : public QWidget {
         setStyleSheet(R"(
         QWidget{background:#13171f;color:#e7edf5;font:14px "Noto Sans";}
         QLabel{background:transparent;color:#aebed0}
-        QLineEdit,QComboBox,QPushButton{background:#212937;border:1px solid #354054;border-radius:7px;padding:8px 12px}
-        QLineEdit{font-size:16px;padding:10px;background:#1b222e}
+        QLineEdit,QComboBox,QPushButton{background:#212937;border:1px solid #354054;border-radius:7px;padding:5px 8px}
+        QLineEdit{font-size:15px;padding:6px 8px;background:#1b222e}
         QLineEdit:focus,QPushButton:focus,QComboBox:focus{border-color:#75e3ca}
         QPushButton:hover{background:#324255}
         QPushButton:checked,QPushButton#copy{background:#75e3ca;color:#112925;font-weight:bold}
         QPushButton#erase{color:#ffaaa5}
         QPushButton:disabled,QPushButton#copy:disabled,QPushButton#erase:disabled{color:#8794a4;background:#202632}
         QListWidget,QFrame#side{border:1px solid #2e3949;border-radius:10px;background:#1a202b}
-        QListWidget::item{padding:0 10px;border-bottom:1px solid #2a3443}
+        QListWidget::item{padding:0 8px;border-bottom:1px solid #2a3443}
         QListWidget::item:selected{background:#234540;color:#dcfff5;border-left:3px solid #75e3ca}
         QStackedWidget,QPlainTextEdit{background:#1a202b;border:none;font-size:16px}
-        QSplitter::handle{width:12px}
+        QSplitter::handle{width:8px}
         QSlider::groove:horizontal{background:#39485c;height:4px}
         QSlider::handle:horizontal{background:#75e3ca;width:14px;margin:-5px 0;border-radius:7px}
         )");
@@ -410,12 +417,16 @@ int selfTest(QString screenshot) {
         VERIFY(s.add("image/png", png))
         VERIFY(s.find({}, "Image").size() == 1)
         VERIFY(s.get(s.find().first().id).data == png)
+        VERIFY(pickerSize({1646, 1029}, 1) == QSize(642, 320))
+        VERIFY(pickerSize({2648, 1490}, 20) == QSize(720, 420))
+        VERIFY(pickerSize({1366, 768}, 10) == QSize(600, 330))
         Window w(s, true);
         w.working = true;
         w.updateStatus();
         w.show();
         qApp->processEvents();
         VERIFY(w.pane.currentWidget() == &w.image)
+        VERIFY(w.width() <= 720 && w.height() <= 420)
         VERIFY(w.status.text().isEmpty())
         VERIFY(w.list.item(0)->text().isEmpty() && !w.list.item(0)->icon().isNull())
         VERIFY(w.list.item(1)->text() == "Meet at the north entrance")
@@ -463,7 +474,7 @@ int main(int argc, char** argv) {
     umask(0077);
 #endif
     if (argc == 2 && QByteArray(argv[1]) == "--version") {
-        puts("clipq 0.1.2");
+        puts("clipq 0.1.3");
         return 0;
     }
     if (argc == 2 && QByteArray(argv[1]) == "--help") {
@@ -492,7 +503,7 @@ int main(int argc, char** argv) {
     Application app(argc, argv);
     app.setApplicationName("clipq");
     app.setOrganizationName("clipq");
-    app.setApplicationVersion("0.1.2");
+    app.setApplicationVersion("0.1.3");
     app.setDesktopFileName("clipq");
     try {
         QString action = app.arguments().value(1, "show");

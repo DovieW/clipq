@@ -88,7 +88,10 @@ class Dictations final : public QDialog {
   public:
     Dictations(QWidget* parent, QString path) : QDialog(parent), program(path) {
         setWindowTitle("Dictations · Kol");
-        resize(940, 580);
+        const auto available = screen()->availableSize();
+        resize(QSize(qBound(600, qRound(available.width() * 0.39), 720),
+                     qBound(330, qRound(available.height() * 0.41), 420))
+                   .boundedTo(available));
         auto layout = new QVBoxLayout(this);
         search.setPlaceholderText("Search loaded Kol previews");
         layout->addWidget(&search);
