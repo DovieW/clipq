@@ -220,7 +220,8 @@ class Window : public QWidget {
         del->setContext(Qt::WidgetShortcut);
         connect(del, &QShortcut::activated, &erase, &QPushButton::click);
         search.installEventFilter(this);
-        if (!test && QSystemTrayIcon::isSystemTrayAvailable()) {
+        if (!test && (QSystemTrayIcon::isSystemTrayAvailable() ||
+                      QCoreApplication::arguments().contains("--background"))) {
             tray.setIcon(
                 QIcon::fromTheme("edit-paste", style()->standardIcon(QStyle::SP_FileDialogListView)));
             tray.setToolTip("clipq");
@@ -451,11 +452,11 @@ int main(int argc, char** argv) {
     umask(0077);
 #endif
     if (argc == 2 && QByteArray(argv[1]) == "--version") {
-        puts("clipq 0.1.0");
+        puts("clipq 0.1.1");
         return 0;
     }
     if (argc == 2 && QByteArray(argv[1]) == "--help") {
-        puts("clipq [show | review | --version | --help]");
+        puts("clipq [show | review | --background | status | latest-image | --version | --help]");
         return 0;
     }
     class Application : public QApplication {
@@ -480,26 +481,55 @@ int main(int argc, char** argv) {
     Application app(argc, argv);
     app.setApplicationName("clipq");
     app.setOrganizationName("clipq");
-    app.setApplicationVersion("0.1.0");
+    app.setApplicationVersion("0.1.1");
     app.setDesktopFileName("clipq");
     try {
         QString action = app.arguments().value(1, "show");
         if (action == "--self-test")
             return selfTest(app.arguments().value(2));
-        if (action != "show" && action != "review")
+        if (action != "show" && action != "review" && action != "--background" && action != "status" &&
+            action != "latest-image")
             return 2;
         QString root = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+        if (action == "latest-image") {
+            // Explicit local pipe only. Never send clipboard bytes over the activation socket.
+            auto db = QSqlDatabase::addDatabase("QSQLITE");
+            db.setConnectOptions("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=1500");
+            db.setDatabaseName(root + "/history.sqlite");
+            if (!db.open())
+                return 4;
+            QSqlQuery q(db);
+            if (!q.exec("SELECT payload FROM items WHERE kind='Image' ORDER BY id DESC LIMIT 1") ||
+                !q.next())
+                return 4;
+            auto bytes = q.value(0).toByteArray();
+            return fwrite(bytes.constData(), 1, bytes.size(), stdout) == size_t(bytes.size()) &&
+                           fflush(stdout) == 0
+                       ? 0
+                       : 5;
+        }
         if (!QDir().mkpath(root))
             throw std::runtime_error("Cannot create local data directory");
         QString name = root + "/control";
         QLockFile lock(root + "/lock");
-        if (!lock.tryLock()) {
+        if (action == "status" || !lock.tryLock()) {
+            if (action == "--background")
+                return 0;
             QLocalSocket client;
             client.connectToServer(name);
             if (!client.waitForConnected(1000))
                 return 3;
             client.write(action.toUtf8() + "\n");
-            client.waitForBytesWritten();
+            if (!client.waitForBytesWritten(1500))
+                return 3;
+            if (action == "status") {
+                if (!client.canReadLine() && !client.waitForReadyRead(1500))
+                    return 3;
+                auto line = client.readLine();
+                if (line.isEmpty())
+                    return 3;
+                fputs(line.constData(), stdout);
+            }
             return 0;
         }
         Store store(root + "/history.sqlite");
@@ -517,6 +547,12 @@ int main(int argc, char** argv) {
                 if (!sock->canReadLine())
                     return;
                 auto cmd = sock->readLine().trimmed();
+                if (cmd == "status") {
+                    QJsonObject status{{"recording", w.working && !w.paused},
+                                       {"visible", w.isVisible()},
+                                       {"version", app.applicationVersion()}};
+                    sock->write(QJsonDocument(status).toJson(QJsonDocument::Compact) + "\n");
+                }
                 sock->disconnectFromServer();
                 if (cmd == "show" || cmd == "review") {
                     w.review.setChecked(cmd == "review");
@@ -568,7 +604,12 @@ int main(int argc, char** argv) {
         }
         w.updateStatus();
         w.review.setChecked(action == "review");
-        w.open();
+        if (action == "--background") {
+            app.setQuitOnLastWindowClosed(false);
+            if (!w.working)
+                return 6;
+        } else
+            w.open();
         return app.exec();
     } catch (const std::exception& err) {
         qCritical() << err.what();

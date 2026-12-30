@@ -9,11 +9,13 @@ A native clipboard history app for KDE Wayland. Search text, browse images and r
 Download the [Debian package](https://github.com/DovieW/clipq/releases/latest) and run these commands from the download folder.
 
 ```sh
-sudo apt install ./clipq_0.1.0_amd64.deb
+sudo apt install ./clipq_0.1.1_amd64.deb
 clipq
 ```
 
 Opening clipq starts recording, including the current clipboard selection offered by KWin. Where a tray is available, closing the window keeps recording. Use **Pause** or **Quit clipq** in the tray. Installing alone leaves existing shortcuts, recorders and startup settings untouched. Assign a KDE shortcut to `clipq show` to bring back the window. Windows support is planned.
+
+Use `clipq --background` to start recording without showing the picker. Run `clipq status` for recording and window state as JSON. The command fails when no instance is running. For local image tools, `clipq latest-image > image.bin` reads the newest stored image in its original format. This explicitly exports private data. Use a private destination.
 
 ## Find and reuse clips
 
@@ -35,7 +37,7 @@ The Wayland recorder uses ext-data-control-v1. It saves one supported representa
 ## Optional integrations
 
 - **Dictations** appears when Kol is installed in the user's local bin directory or a standard system bin directory. Opening it runs `kol history list --json` in pages of 50. Search filters loaded previews locally. Selecting a row calls `kol history show ID --json`. Manage originals in Kol. Browsing does not import transcripts. Explicit copies use the system clipboard with a transient marker. Other managers may still record them.
-- **Desktop Mods** can open the app with `mods clipboard history`. The local control socket accepts only show and review requests. It returns no clipboard data.
+- **Desktop Mods** can open the app with `mods clipboard history`. The local control socket accepts show, review and status requests. It returns no clipboard data.
 - Publishers can include the MIME type `application/x-clipq-transient` alongside temporary data to skip capture.
 
 ## Build and verify

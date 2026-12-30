@@ -13,10 +13,17 @@ trap "kill $kwin 2>/dev/null || true" EXIT
 export WAYLAND_DISPLAY=clipq-test
 for i in {1..80}; do test ! -S "$HOME/clipq-test" || break; sleep .1; done
 test -S "$HOME/clipq-test" || { tail "$HOME/kwin.log"; exit 1; }
-"$1" &
+"$1" --background &
 app=$!
 sleep 1
 kill -0 "$app"
+"$1" status | grep -q "\"visible\":false"
+"$1" status | grep -q "\"recording\":true"
+"$1" --background
+if "$1" latest-image >"$HOME/empty"; then exit 1; fi
+"$1" show
+sleep .2
+"$1" status | grep -q "\"visible\":true"
 wl-copy --type text/plain "Example one"
 sleep .3
 wl-copy --type text/plain "password=example"
@@ -24,14 +31,18 @@ sleep .3
 wl-copy --type text/plain "Example two"
 sleep .3
 "$1" review
+wl-copy --type image/png < "$2"
+sleep .5
+"$1" latest-image > "$HOME/result.png"
+cmp "$HOME/result.png" "$2"
 kill "$app"
 wait "$app" || true
-' bash "$bin"
+' bash "$bin" "$(dirname "$0")/../docs/history.png"
 python3 - "$root" <<'PY'
 from pathlib import Path
 import sqlite3,sys
 file,=Path(sys.argv[1]).rglob("history.sqlite")
 db=sqlite3.connect(file)
-assert db.execute("select body from items order by id").fetchall()==[("Example one",),("Example two",)]
+assert db.execute("select body from items where kind='Text' order by id").fetchall()==[("Example one",),("Example two",)]
 print("Isolated Wayland capture and secret filtering passed")
 PY
