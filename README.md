@@ -9,7 +9,7 @@ A native clipboard history app for KDE Wayland. Search text, browse images and r
 Download the [Debian package](https://github.com/DovieW/clipq/releases/latest) and run these commands from the download folder.
 
 ```sh
-sudo apt install ./clipq_0.1.3_amd64.deb
+sudo apt install ./clipq_0.1.4_amd64.deb
 clipq
 ```
 
@@ -29,6 +29,8 @@ Use `clipq --background` to start recording without showing the picker. Run `cli
 **History is unencrypted and retained indefinitely** under the user's local app data directory (normally `~/.local/share/clipq/clipq/history.sqlite`). The app creates private files and enables SQLite secure deletion for rows and the search index. No age or item count cleanup runs. Keep an eye on disk usage.
 
 The recorder skips recognized password-manager hints, transient markers, private keys, common credential and token patterns, and some code-like numbers before saving. This is heuristic. It can skip ordinary text and miss actual secrets. Images receive no OCR. Pause before copying sensitive material.
+
+Ordinary history shows image thumbnails and text, including low-confidence review suggestions. Image dimensions are excluded from text checks. Stronger matches found during a rescan still require an explicit reveal.
 
 **Review secrets** or `clipq review` shows possible matches behind a reveal button. **Rescan** checks stored text again. Search ordinary history for anything the rules missed. Deleting removes the selected clipq records. System clipboards, other recorders, backups, Kol and their retention rules are independent. CopyQ presentation mode does not protect clipq.
 

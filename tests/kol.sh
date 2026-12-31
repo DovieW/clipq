@@ -10,9 +10,9 @@ python3 - <<'PY'
 import sqlite3, os, time
 db=sqlite3.connect(os.environ["KOL_HOME"]+"/dictations.sqlite3")
 db.execute("CREATE TABLE dictations(id TEXT,created INTEGER,status TEXT,model TEXT,provider TEXT,bytes INTEGER,error TEXT,keepAudio INTEGER,keepText INTEGER,raw TEXT,cleaned TEXT,edited TEXT,request TEXT)")
-db.execute("INSERT INTO dictations VALUES(?,?,'completed','demo','local',0,'',0,1,'Sample dictation',NULL,NULL,'{}')",("abcdef1234567890abcdef1234567890",int(time.time()*1000)))
+db.execute("INSERT INTO dictations VALUES(?,?,'completed','demo','local',0,'',0,1,'Sample dictation about the spare key',NULL,NULL,'{}')",("abcdef1234567890abcdef1234567890",int(time.time()*1000)))
 db.commit()
 PY
-"$kol" history list --limit 50 --offset 0 --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["data"][0]["preview"]=="Sample dictation"'
-"$kol" history show abcdef1234567890abcdef1234567890 --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["data"]["text"]=="Sample dictation"'
+"$kol" history list --limit 50 --offset 0 --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["data"][0]["preview"]=="Sample dictation about the spare key"'
+"$kol" history show abcdef1234567890abcdef1234567890 --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["data"]["text"]=="Sample dictation about the spare key"'
 "$1"

@@ -28,7 +28,7 @@ QString risk(const QString& s, bool audit) {
             return "Possible token";
     }
     if (audit && review.match(s).hasMatch())
-        return "Review suggested";
+        return reviewSuggestion;
     return {};
 }
 bool blocked(const QStringList& formats) {
@@ -73,6 +73,10 @@ Store::Store(QString path) {
     run("CREATE INDEX IF NOT EXISTS by_kind ON items(kind,id)");
     run("CREATE INDEX IF NOT EXISTS by_size ON items(bytes,id)");
     run("CREATE INDEX IF NOT EXISTS for_review ON items(id) WHERE length(reason)>0");
+    // Earlier versions scanned the generated dimensions as text, so a four-digit
+    // width or height was mistaken for a possible PIN. Preserve all image data.
+    run("UPDATE items SET reason=NULL WHERE kind='Image' AND length(reason)>0 AND reason=?",
+        {reviewSuggestion});
     run("CREATE VIRTUAL TABLE IF NOT EXISTS search USING "
         "fts5(body,content='items',content_rowid='id',tokenize='trigram')");
     run("INSERT INTO search(search,rank) VALUES('secure-delete',1)");
@@ -124,7 +128,7 @@ bool Store::add(QString mime, QByteArray data) {
     last.finish();
     run("INSERT INTO items(kind,body,mime,payload,thumb,bytes,created,reason) VALUES(?,?,?,?,?,?,?,?)",
         {type, body, mime, data, thumb, data.size(), QDateTime::currentMSecsSinceEpoch(),
-         risk(body, true)});
+         type == "Image" ? QString() : risk(body, true)});
     return true;
 }
 QList<Clip> Store::find(QString term, QString type, bool audit, bool largest, int offset) {

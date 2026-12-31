@@ -2,11 +2,17 @@
 #include <QtSql>
 #include <QtWidgets>
 
+inline const QString reviewSuggestion = QStringLiteral("Review suggested");
+
 struct Clip {
     qint64 id = 0;
     QString type, text, mime, reason;
     QByteArray data, thumb;
     qint64 bytes = 0, time = 0;
+
+    bool needsReveal(bool reviewing) const {
+        return !reason.isEmpty() && (reviewing || reason != reviewSuggestion);
+    }
 };
 QString risk(const QString& text, bool audit = false);
 bool blocked(const QStringList& formats);

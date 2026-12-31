@@ -51,7 +51,7 @@ class Dictations final : public QDialog {
                 auto id = obj["id"].toString();
                 if (!QRegularExpression("^[A-Za-z0-9_-]{1,80}$").match(id).hasMatch() || title.isEmpty())
                     continue;
-                auto label = risk(title, true).isEmpty() ? title.left(100) : QString("Hidden preview");
+                auto label = risk(title).isEmpty() ? title.left(100) : QString("Hidden preview");
                 auto item = new QListWidgetItem(label, &rows);
                 item->setData(Qt::UserRole + 1, obj["created"].toInteger());
                 item->setData(Qt::UserRole, id);
@@ -134,7 +134,7 @@ class Dictations final : public QDialog {
                 if (request != generation)
                     return;
                 transcript = v.toObject()["text"].toString();
-                if (!risk(transcript, true).isEmpty()) {
+                if (!risk(transcript).isEmpty()) {
                     body.setPlainText("Possible sensitive text");
                     reveal.show();
                 } else

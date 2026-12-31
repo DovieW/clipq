@@ -282,14 +282,14 @@ class Window : public QWidget {
         auto rows = store.find(search.text(), filter.currentIndex() ? filter.currentText() : QString(),
                                review.isChecked(), order.currentIndex(), list.count());
         for (auto& c : rows) {
-            const auto title = !c.reason.isEmpty() ? QString("Hidden clip")
-                               : c.type == "Image" ? QString()
-                                                   : c.text.simplified();
+            const auto title = c.needsReveal(review.isChecked()) ? QString("Hidden clip")
+                               : c.type == "Image"               ? QString()
+                                                                 : c.text.simplified();
             auto item = new QListWidgetItem(title, &list);
             if (c.type == "Image")
                 item->setData(Qt::AccessibleTextRole, "Image");
             item->setData(Qt::UserRole, c.id);
-            if (c.reason.isEmpty() && !c.thumb.isEmpty()) {
+            if (!c.needsReveal(review.isChecked()) && !c.thumb.isEmpty()) {
                 QPixmap pix;
                 pix.loadFromData(c.thumb);
                 item->setIcon(pix);
@@ -306,7 +306,7 @@ class Window : public QWidget {
         auto selected = list.selectedItems();
         current =
             selected.size() == 1 ? store.get(selected.first()->data(Qt::UserRole).toLongLong()) : Clip{};
-        bool hidden = current.id && !current.reason.isEmpty() && !showSecret;
+        bool hidden = current.id && current.needsReveal(review.isChecked()) && !showSecret;
         erase.setEnabled(!selected.empty());
         reveal.setVisible(hidden);
         copy.setEnabled(current.id && !hidden);
@@ -399,6 +399,16 @@ int selfTest(QString screenshot) {
         VERIFY(s.add("text/plain", "Review the shared notes after lunch"))
         VERIFY(s.add("text/uri-list", "file:///tmp/sketches.pdf"))
         VERIFY(s.add("text/plain", "Meet at the north entrance"))
+        QImage large(2881, 1801, QImage::Format_RGB32);
+        large.fill(Qt::cyan);
+        QByteArray screen;
+        QBuffer screenBuf(&screen);
+        screenBuf.open(QIODevice::WriteOnly);
+        VERIFY(large.save(&screenBuf, "PNG"))
+        VERIFY(s.add("image/png", screen))
+        VERIFY(s.find().first().reason.isEmpty())
+        VERIFY(s.find({}, "Image", true).isEmpty())
+        s.remove({s.find().first().id});
         QImage image(960, 620, QImage::Format_RGB32);
         image.fill(QColor("#244558"));
         QPainter p(&image);
@@ -441,6 +451,10 @@ int selfTest(QString screenshot) {
         VERIFY(w.status.text().isEmpty())
         if (!screenshot.isEmpty())
             VERIFY(w.grab().save(screenshot))
+        w.list.setCurrentRow(w.list.count() - 1);
+        VERIFY(w.list.currentItem()->text() == "Bring the spare key upstairs")
+        VERIFY(w.copy.isEnabled() && w.reveal.isHidden())
+        VERIFY(w.text.toPlainText() == "Bring the spare key upstairs")
         w.review.click();
         VERIFY(w.list.count() == 1 && !w.copy.isEnabled())
         w.reveal.click();
@@ -450,9 +464,16 @@ int selfTest(QString screenshot) {
         VERIFY(w.list.item(0)->sizeHint().height() == 100)
         w.filter.setCurrentText("Link");
         VERIFY(w.list.count() == 1)
+        VERIFY(legacy.exec("UPDATE items SET reason='Review suggested' WHERE kind='Image'"))
     }
     Store reopened(file);
     VERIFY(reopened.count() == 6)
+    VERIFY(reopened.find({}, "Image", true).isEmpty())
+    VERIFY(!reopened.find({}, "Image").first().thumb.isEmpty())
+    VERIFY(reopened.find({}, {}, true).size() == 1)
+    Clip credential;
+    credential.reason = "Credential";
+    VERIFY(credential.needsReveal(false))
     VERIFY(reopened.find("fox").isEmpty())
     if (qEnvironmentVariableIsSet("CLIPQ_STRESS_TEST")) {
         QSqlQuery q;
@@ -474,7 +495,7 @@ int main(int argc, char** argv) {
     umask(0077);
 #endif
     if (argc == 2 && QByteArray(argv[1]) == "--version") {
-        puts("clipq 0.1.3");
+        puts("clipq 0.1.4");
         return 0;
     }
     if (argc == 2 && QByteArray(argv[1]) == "--help") {
@@ -503,7 +524,7 @@ int main(int argc, char** argv) {
     Application app(argc, argv);
     app.setApplicationName("clipq");
     app.setOrganizationName("clipq");
-    app.setApplicationVersion("0.1.3");
+    app.setApplicationVersion("0.1.4");
     app.setDesktopFileName("clipq");
     try {
         QString action = app.arguments().value(1, "show");
