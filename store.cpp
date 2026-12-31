@@ -33,10 +33,11 @@ QString risk(const QString& s, bool audit) {
 }
 bool blocked(const QStringList& formats) {
     for (auto& f : formats)
-        if (f.contains("password", Qt::CaseInsensitive) || f.contains("secret", Qt::CaseInsensitive) ||
-            f.contains("sensitive", Qt::CaseInsensitive) || f.contains("exclude", Qt::CaseInsensitive) ||
-            f == "x-kde-passwordManagerHint" || f == "application/x-clipq-origin" ||
-            f == "application/x-clipq-transient")
+        if ((protectSecrets &&
+             (f.contains("password", Qt::CaseInsensitive) || f.contains("secret", Qt::CaseInsensitive) ||
+              f.contains("sensitive", Qt::CaseInsensitive) ||
+              f.contains("exclude", Qt::CaseInsensitive) || f == "x-kde-passwordManagerHint")) ||
+            f == "application/x-clipq-origin" || f == "application/x-clipq-transient")
             return true;
     return false;
 }
@@ -109,14 +110,14 @@ bool Store::add(QString mime, QByteArray data) {
         im.scaled(160, 120, Qt::KeepAspectRatio, Qt::SmoothTransformation).save(&buffer, "PNG");
     } else {
         body = QString::fromUtf8(data);
-        if (body.contains(QChar::Null) || !risk(body).isEmpty())
+        if (body.contains(QChar::Null) || (protectSecrets && !risk(body).isEmpty()))
             return false;
         if (mime == "text/uri-list")
             type = body.startsWith("file:") ? "Files" : "Link";
         else if (mime == "text/html") {
             type = "HTML";
             body = QTextDocumentFragment::fromHtml(body).toPlainText();
-            if (!risk(body).isEmpty())
+            if ((protectSecrets && !risk(body).isEmpty()))
                 return false;
         } else if (body.trimmed().contains(QRegularExpression("^https?://")))
             type = "Link";
@@ -128,7 +129,7 @@ bool Store::add(QString mime, QByteArray data) {
     last.finish();
     run("INSERT INTO items(kind,body,mime,payload,thumb,bytes,created,reason) VALUES(?,?,?,?,?,?,?,?)",
         {type, body, mime, data, thumb, data.size(), QDateTime::currentMSecsSinceEpoch(),
-         type == "Image" ? QString() : risk(body, true)});
+         !protectSecrets || type == "Image" ? QString() : risk(body, true)});
     return true;
 }
 QList<Clip> Store::find(QString term, QString type, bool audit, bool largest, int offset) {

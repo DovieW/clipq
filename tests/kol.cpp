@@ -10,13 +10,12 @@ int main(int argc, char** argv) {
     if (!QTest::qWaitFor([&] { return list->count() == 1; }, 5000))
         return 1;
     auto time = view.findChild<QLabel*>("dictationTime");
-    if (!time || !time->isHidden() || list->item(0)->text() != "Sample dictation about the spare key")
+    if (!time || list->item(0)->text() != "Sample password=fixture")
         return 4;
     list->setCurrentRow(0);
     if (time->isHidden() || !time->text().contains(QRegularExpression("[AP]M$")))
         return 5;
-    if (!QTest::qWaitFor([&] { return body->toPlainText() == "Sample dictation about the spare key"; },
-                         5000))
+    if (!QTest::qWaitFor([&] { return body->toPlainText() == "Sample password=fixture"; }, 5000))
         return 2;
     view.findChild<QLineEdit*>()->setText("unmatched phrase");
     if (!time->isHidden() || !list->item(0)->isHidden() || !body->toPlainText().isEmpty())

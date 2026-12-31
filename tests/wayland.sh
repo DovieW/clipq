@@ -19,6 +19,7 @@ sleep 1
 kill -0 "$app"
 "$1" status | grep -q "\"visible\":false"
 "$1" status | grep -q "\"recording\":true"
+"$1" status | grep -q "\"protectSecrets\":false"
 "$1" --background
 if "$1" latest-image >"$HOME/empty"; then exit 1; fi
 "$1" show
@@ -43,6 +44,6 @@ from pathlib import Path
 import sqlite3,sys
 file,=Path(sys.argv[1]).rglob("history.sqlite")
 db=sqlite3.connect(file)
-assert db.execute("select body from items where kind='Text' order by id").fetchall()==[("Example one",),("Example two",)]
-print("Isolated Wayland capture and secret filtering passed")
+assert db.execute("select body from items where kind='Text' order by id").fetchall()==[("Example one",),("password=example",),("Example two",)]
+print("Isolated Wayland capture passed")
 PY

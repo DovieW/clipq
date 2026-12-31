@@ -3,7 +3,7 @@
 #include "store.h"
 
 // Use Kol's read-only CLI. Search terms never leave this process.
-class Dictations final : public QDialog {
+class Dictations final : public QWidget {
     QString program;
     QLineEdit search;
     QListWidget rows;
@@ -51,7 +51,8 @@ class Dictations final : public QDialog {
                 auto id = obj["id"].toString();
                 if (!QRegularExpression("^[A-Za-z0-9_-]{1,80}$").match(id).hasMatch() || title.isEmpty())
                     continue;
-                auto label = risk(title).isEmpty() ? title.left(100) : QString("Hidden preview");
+                auto label = !protectSecrets || risk(title).isEmpty() ? title.left(100)
+                                                                      : QString("Hidden preview");
                 auto item = new QListWidgetItem(label, &rows);
                 item->setData(Qt::UserRole + 1, obj["created"].toInteger());
                 item->setData(Qt::UserRole, id);
@@ -67,8 +68,14 @@ class Dictations final : public QDialog {
     void filter() {
         rows.setCurrentRow(-1);
         reset();
-        for (int i = 0; i < rows.count(); ++i)
-            rows.item(i)->setHidden(!rows.item(i)->text().contains(search.text(), Qt::CaseInsensitive));
+        int first = -1;
+        for (int i = 0; i < rows.count(); ++i) {
+            auto row = rows.item(i);
+            row->setHidden(!row->text().contains(search.text(), Qt::CaseInsensitive));
+            if (first < 0 && !row->isHidden())
+                first = i;
+        }
+        rows.setCurrentRow(first);
     }
     void reset() {
         ++generation;
@@ -86,34 +93,64 @@ class Dictations final : public QDialog {
     }
 
   public:
-    Dictations(QWidget* parent, QString path) : QDialog(parent), program(path) {
-        setWindowTitle("Dictations · Kol");
-        const auto available = screen()->availableSize();
-        resize(QSize(qBound(600, qRound(available.width() * 0.39), 720),
-                     qBound(330, qRound(available.height() * 0.41), 420))
-                   .boundedTo(available));
+    void focusSearch() {
+        search.setFocus();
+        search.selectAll();
+    }
+    void activateCopy() { copy.click(); }
+    bool clearQuery() {
+        if (search.text().isEmpty())
+            return false;
+        search.clear();
+        return true;
+    }
+    Dictations(QWidget* parent, QString path) : QWidget(parent), program(path) {
         auto layout = new QVBoxLayout(this);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(12);
+        search.setClearButtonEnabled(true);
+        for (auto direction : {Qt::Key_Up, Qt::Key_Down}) {
+            auto shortcut = new QShortcut(QKeySequence(direction), &search);
+            shortcut->setContext(Qt::WidgetShortcut);
+            connect(shortcut, &QShortcut::activated, this, [this, direction] {
+                int step = direction == Qt::Key_Up ? -1 : 1;
+                for (int i = rows.currentRow() + step; i >= 0 && i < rows.count(); i += step)
+                    if (!rows.item(i)->isHidden()) {
+                        rows.setCurrentRow(i);
+                        break;
+                    }
+            });
+        }
+        copy.setObjectName("copy");
         search.setPlaceholderText("Search loaded Kol previews");
         layout->addWidget(&search);
         auto splitter = new QSplitter;
         splitter->addWidget(&rows);
-        auto preview = new QWidget;
+        splitter->setHandleWidth(12);
+        splitter->setChildrenCollapsible(false);
+        rows.setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        rows.setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        auto preview = new QFrame;
+        preview->setObjectName("side");
         auto column = new QVBoxLayout(preview);
-        column->setContentsMargins(0, 0, 0, 0);
+        column->setContentsMargins(16, 16, 16, 16);
         timestamp.setObjectName("dictationTime");
         column->addWidget(&timestamp);
         column->addWidget(&body, 1);
         splitter->addWidget(preview);
-        splitter->setSizes({380, 520});
-        layout->addWidget(splitter);
+        splitter->setSizes({400, 520});
+        layout->addWidget(splitter, 1);
         body.setReadOnly(true);
         body.setPlaceholderText("Choose a dictation to read it. Manage originals in Kol.");
         auto foot = new QHBoxLayout;
         foot->addWidget(&info);
         foot->addWidget(&more);
         foot->addStretch();
-        foot->addWidget(&reveal);
-        foot->addWidget(&copy);
+        auto actions = new QHBoxLayout;
+        actions->addStretch();
+        actions->addWidget(&reveal);
+        actions->addWidget(&copy);
+        column->addLayout(actions);
         layout->addLayout(foot);
         reset();
         for (auto b : {&more, &copy, &reveal})
@@ -134,7 +171,7 @@ class Dictations final : public QDialog {
                 if (request != generation)
                     return;
                 transcript = v.toObject()["text"].toString();
-                if (!risk(transcript).isEmpty()) {
+                if (protectSecrets && !risk(transcript).isEmpty()) {
                     body.setPlainText("Possible sensitive text");
                     reveal.show();
                 } else
@@ -149,6 +186,8 @@ class Dictations final : public QDialog {
             QApplication::clipboard()->setMimeData(data);
             info.setText("Copied to system clipboard");
         });
+        connect(&rows, &QListWidget::itemDoubleClicked, &copy, &QPushButton::click);
+        focusSearch();
         load();
     }
 };

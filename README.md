@@ -9,7 +9,7 @@ A native clipboard history app for KDE Wayland. Search text, browse images and r
 Download the [Debian package](https://github.com/DovieW/clipq/releases/latest) and run these commands from the download folder.
 
 ```sh
-sudo apt install ./clipq_0.1.4_amd64.deb
+sudo apt install ./clipq_0.1.5_amd64.deb
 clipq
 ```
 
@@ -19,6 +19,7 @@ Use `clipq --background` to start recording without showing the picker. Run `cli
 
 ## Find and reuse clips
 
+- Switch between **Clipboard** and **Dictations** with the tabs or Ctrl+Tab. The window remembers its last normal size. On Wayland the compositor controls placement.
 - Press **Ctrl+F** to search. Indexed substring search covers the full stored text. One- and two-character queries scan the database. Results load 100 at a time.
 - Filter by Text, Image, Link, Files or HTML. Sort by newest or largest. Drag **Row size** or the divider to adjust previews.
 - Use the arrow keys, then **Enter** or double-click to copy. Paste in the destination with **Ctrl+V**. There is no editor or simulated keyboard input.
@@ -28,11 +29,11 @@ Use `clipq --background` to start recording without showing the picker. Run `cli
 
 **History is unencrypted and retained indefinitely** under the user's local app data directory (normally `~/.local/share/clipq/clipq/history.sqlite`). The app creates private files and enables SQLite secure deletion for rows and the search index. No age or item count cleanup runs. Keep an eye on disk usage.
 
-The recorder skips recognized password-manager hints, transient markers, private keys, common credential and token patterns, and some code-like numbers before saving. This is heuristic. It can skip ordinary text and miss actual secrets. Images receive no OCR. Pause before copying sensitive material.
+**Secret protection is off by default, including on upgrade.** Supported copies can include passwords, codes and tokens, even when marked sensitive. Clips and Kol previews are visible without revealing them. Pause recording before copying sensitive material.
 
-Ordinary history shows image thumbnails and text, including low-confidence review suggestions. Image dimensions are excluded from text checks. Stronger matches found during a rescan still require an explicit reveal.
+Enable **Protect secrets** in the tray menu to skip recognized sensitive hints and common credential patterns, scan stored text, and mask stronger matches. Detection can miss secrets or flag ordinary text. Images receive no OCR. clipq always ignores its own origin and transient markers.
 
-**Review secrets** or `clipq review` shows possible matches behind a reveal button. **Rescan** checks stored text again. Search ordinary history for anything the rules missed. Deleting removes the selected clipq records. System clipboards, other recorders, backups, Kol and their retention rules are independent. CopyQ presentation mode does not protect clipq.
+**Review secrets** or `clipq review` scans saved text on demand. **Rescan** checks again. Search ordinary history for anything the rules missed. Deleting removes the selected clipq records. System clipboards, other recorders, backups, Kol and their retention rules are independent. CopyQ presentation mode does not protect clipq.
 
 The Wayland recorder uses ext-data-control-v1. It saves one supported representation per copy, preferring an image, then URI references, then plain text, then HTML. Files are references. Adjacent identical copies are coalesced. Each transfer has a 256 MiB safety limit and 30-second timeout. Image decoding depends on Qt plugins and allocation limits. Text previews show up to 200,000 characters. There is no automatic import from other clipboard managers.
 

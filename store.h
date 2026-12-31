@@ -2,6 +2,7 @@
 #include <QtSql>
 #include <QtWidgets>
 
+inline bool protectSecrets = false;
 inline const QString reviewSuggestion = QStringLiteral("Review suggested");
 
 struct Clip {
@@ -11,7 +12,7 @@ struct Clip {
     qint64 bytes = 0, time = 0;
 
     bool needsReveal(bool reviewing) const {
-        return !reason.isEmpty() && (reviewing || reason != reviewSuggestion);
+        return protectSecrets && !reason.isEmpty() && (reviewing || reason != reviewSuggestion);
     }
 };
 QString risk(const QString& text, bool audit = false);
