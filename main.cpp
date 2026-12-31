@@ -78,6 +78,9 @@ class Window : public QWidget {
     QMenu menu;
     bool paused = false, working = false;
     Clip current;
+    int dataVersion = 0;
+    bool dirty = false;
+    QTimer sharpen;
     explicit Window(Store& s, bool test = false) : store(s), testing(test) {
         setWindowTitle("clipq");
         setMinimumSize(580, 340);
@@ -383,7 +386,13 @@ class Window : public QWidget {
         auto del = new QShortcut(QKeySequence::Delete, &list);
         del->setContext(Qt::WidgetShortcut);
         connect(del, &QShortcut::activated, &erase, &QPushButton::click);
-        search.installEventFilter(this);
+        qApp->installEventFilter(this);
+        // Show the cached thumbnail immediately while moving through images.
+        sharpen.setSingleShot(true);
+        connect(&sharpen, &QTimer::timeout, this, [this] {
+            if (current.type == "Image" && pane.currentWidget() == &image)
+                image.setImage(QPixmap::fromImage(QImage::fromData(current.data)));
+        });
         if (!test && (QSystemTrayIcon::isSystemTrayAvailable() ||
                       QCoreApplication::arguments().contains("--background"))) {
             tray.setIcon(
@@ -417,19 +426,34 @@ class Window : public QWidget {
         search.setFocus();
     }
     ~Window() override {
-        search.removeEventFilter(this);
+        qApp->removeEventFilter(this);
         tray.setContextMenu(nullptr);
     }
     bool eventFilter(QObject* obj, QEvent* e) override {
-        if (obj == &search && e->type() == QEvent::KeyPress && list.count()) {
-            int k = static_cast<QKeyEvent*>(e)->key();
-            if (k == Qt::Key_Down || k == Qt::Key_Up) {
-                list.setCurrentRow(
-                    qBound(0, list.currentRow() + (k == Qt::Key_Down ? 1 : -1), list.count() - 1));
-                return true;
+        if (e->type() != QEvent::KeyPress || QApplication::activePopupWidget())
+            return false;
+        auto widget = qobject_cast<QWidget*>(obj);
+        auto key = static_cast<QKeyEvent*>(e);
+        if (!widget || widget->window() != this || key->modifiers() != Qt::NoModifier ||
+            (key->key() != Qt::Key_Up && key->key() != Qt::Key_Down))
+            return false;
+        int step = key->key() == Qt::Key_Down ? 1 : -1;
+        if (tabs.currentIndex()) {
+            if (dictations)
+                dictations->navigate(step);
+        } else {
+            if (timer.isActive())
+                refresh();
+            int next = list.currentRow() + step;
+            if (next == list.count() && !more.isHidden())
+                refresh(true);
+            if (list.count()) {
+                next = (next + list.count()) % list.count();
+                list.setCurrentRow(next, QItemSelectionModel::ClearAndSelect);
+                list.scrollToItem(list.currentItem());
             }
         }
-        return QWidget::eventFilter(obj, e);
+        return true;
     }
     void clearKol() {
         delete dictations;
@@ -463,7 +487,13 @@ class Window : public QWidget {
         resize(pickerSize(area.size(), testing ? size() : prefs.value("windowSize", size()).toSize()));
         if (!QGuiApplication::platformName().startsWith("wayland"))
             move(area.center() - rect().center());
-        refresh();
+        if (dirty || timer.isActive() || dataVersion != store.dataVersion())
+            refresh();
+        if (list.count()) {
+            if (list.currentRow() != 0 || list.selectedItems().size() != 1)
+                list.setCurrentRow(0, QItemSelectionModel::ClearAndSelect);
+            list.scrollToTop();
+        }
         showNormal();
         raise();
         activateWindow();
@@ -472,6 +502,10 @@ class Window : public QWidget {
     }
     void updateStatus() { status.setText(!working ? "Recorder unavailable" : paused ? "Paused" : ""); }
     void refresh(bool append = false, qint64 keep = 0) {
+        if (!append) {
+            dataVersion = store.dataVersion();
+            dirty = false;
+        }
         if (!activeTag.isEmpty() && !store.tags().contains(activeTag, Qt::CaseInsensitive))
             activeTag.clear();
         tagFilter.setChecked(!activeTag.isEmpty());
@@ -514,6 +548,7 @@ class Window : public QWidget {
         preview();
     }
     void preview(bool showSecret = false) {
+        sharpen.stop();
         auto selected = list.selectedItems();
         current =
             selected.size() == 1 ? store.get(selected.first()->data(Qt::UserRole).toLongLong()) : Clip{};
@@ -548,9 +583,13 @@ class Window : public QWidget {
             return;
         }
         if (current.type == "Image") {
-            QPixmap p;
-            p.loadFromData(current.data);
-            image.setImage(p);
+            auto thumb = selected.first()->icon();
+            if (testing || thumb.isNull())
+                image.setImage(QPixmap::fromImage(QImage::fromData(current.data)));
+            else {
+                image.setImage(thumb.pixmap(160, 120));
+                sharpen.start(70);
+            }
             pane.setCurrentWidget(&image);
         } else {
             text.setPlainText(current.text.left(200000));
@@ -587,7 +626,8 @@ class Window : public QWidget {
         data->setData(current.mime, current.data);
         data->setData("application/x-clipq-origin", "1");
         QApplication::clipboard()->setMimeData(data);
-        summary.setText("Copied    ·    Paste with Ctrl+V");
+        if (!tray.isVisible() && !paste)
+            summary.setText("Copied    ·    Paste with Ctrl+V");
         if (paste)
             finishPaste();
         else if (tray.isVisible())
@@ -597,7 +637,8 @@ class Window : public QWidget {
         tabs.setCurrentIndex(0);
         clearKol();
         search.clear();
-        preview();
+        if (current.needsReveal(review.isChecked()))
+            preview();
         QWidget::hideEvent(e);
     }
 };
@@ -706,7 +747,25 @@ int selfTest(QString screenshot) {
         VERIFY(w.status.text().isEmpty())
         if (!screenshot.isEmpty())
             VERIFY(w.grab().save(screenshot))
-        w.list.setCurrentRow(w.list.count() - 1);
+        auto arrow = [](QWidget* target, int key) {
+            QKeyEvent e(QEvent::KeyPress, key, Qt::NoModifier);
+            QApplication::sendEvent(target, &e);
+        };
+        for (auto target : QList<QWidget*>{&w.search, &w.tabs, &w.filter, &w.copy, &w.text,
+                                           w.views->findChild<QPushButton*>(), &w.list}) {
+            arrow(target, Qt::Key_Down);
+            VERIFY(w.list.currentRow() == 1 && w.current.text == "Meet at the north entrance")
+            arrow(target, Qt::Key_Up);
+            VERIFY(w.list.currentRow() == 0 && w.current.type == "Image")
+        }
+        arrow(&w.search, Qt::Key_Up);
+        VERIFY(w.list.currentRow() == w.list.count() - 1)
+        w.search.setText("north");
+        arrow(&w.search, Qt::Key_Down);
+        VERIFY(w.list.count() == 1 && w.current.text == "Meet at the north entrance")
+        w.search.clear();
+        arrow(&w.search, Qt::Key_Up);
+        VERIFY(previewTime(0) == "CopyQ import")
         VERIFY(w.list.currentItem()->text() == "Bring the spare key upstairs")
         VERIFY(w.copy.isEnabled() && w.reveal.isHidden())
         VERIFY(w.text.toPlainText() == "Bring the spare key upstairs")
@@ -753,20 +812,64 @@ int selfTest(QString screenshot) {
         VERIFY(reopened.find("missing text").isEmpty())
         qInfo() << "100k indexed search, no match (ms)" << elapsed.elapsed();
         VERIFY(reopened.find("sentence", "Text", false, false, 99900).size() == 100)
+        VERIFY(q.exec(
+            "INSERT INTO items(id,kind,body,bytes,created) VALUES(-1,'Text','Archive fixture',15,0)"))
+        VERIFY(reopened.find("archive fixture").first().id == -1)
+        Window w(reopened, true);
+        w.show();
+        w.list.setCurrentRow(99);
+        QKeyEvent down(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
+        QApplication::sendEvent(&w.order, &down);
+        VERIFY(w.list.count() == 200 && w.list.currentRow() == 100)
     }
     return 0;
 }
+static int forwardCommand(const QString& name, const QString& action) {
+    QLocalSocket client;
+    client.connectToServer(name);
+    if (!client.waitForConnected(1000))
+        return 3;
+    client.write(action.toUtf8() + "\n");
+    if (!client.waitForBytesWritten(1500))
+        return 3;
+    if (action == "status") {
+        if (!client.canReadLine() && !client.waitForReadyRead(1500))
+            return 3;
+        auto line = client.readLine();
+        if (line.isEmpty())
+            return 3;
+        fputs(line.constData(), stdout);
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
 #ifdef Q_OS_UNIX
     umask(0077);
 #endif
     if (argc == 2 && QByteArray(argv[1]) == "--version") {
-        puts("clipq 0.1.6");
+        puts("clipq 0.1.7");
         return 0;
     }
     if (argc == 2 && QByteArray(argv[1]) == "--help") {
-        puts("clipq [show | review | --background | status | latest-image | --version | --help]");
+        puts("clipq [show | activate | review | --background | status | latest-image | --version | "
+             "--help]");
         return 0;
+    }
+    // A running picker only needs a local socket message. Avoid loading GUI and Wayland twice.
+    const QByteArray request = argc == 1 ? "show" : argv[1];
+    if (request == "show" || request == "review" || request == "status" || request == "activate") {
+        QCoreApplication clientApp(argc, argv);
+        clientApp.setApplicationName("clipq");
+        clientApp.setOrganizationName("clipq");
+        auto name = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/control";
+        if (request == "activate")
+            return forwardCommand(name, "show");
+        if (request == "status" || QFileInfo::exists(name)) {
+            int result = forwardCommand(name, QString::fromLatin1(request));
+            if (!result || request == "status")
+                return result;
+        }
     }
     class Application : public QApplication {
       public:
@@ -790,7 +893,7 @@ int main(int argc, char** argv) {
     Application app(argc, argv);
     app.setApplicationName("clipq");
     app.setOrganizationName("clipq");
-    app.setApplicationVersion("0.1.6");
+    app.setApplicationVersion("0.1.7");
     app.setDesktopFileName("clipq");
     try {
         QString action = app.arguments().value(1, "show");
@@ -824,22 +927,7 @@ int main(int argc, char** argv) {
         if (action == "status" || !lock.tryLock()) {
             if (action == "--background")
                 return 0;
-            QLocalSocket client;
-            client.connectToServer(name);
-            if (!client.waitForConnected(1000))
-                return 3;
-            client.write(action.toUtf8() + "\n");
-            if (!client.waitForBytesWritten(1500))
-                return 3;
-            if (action == "status") {
-                if (!client.canReadLine() && !client.waitForReadyRead(1500))
-                    return 3;
-                auto line = client.readLine();
-                if (line.isEmpty())
-                    return 3;
-                fputs(line.constData(), stdout);
-            }
-            return 0;
+            return forwardCommand(name, action);
         }
         Store store(root + "/history.sqlite");
         Window w(store);
@@ -876,9 +964,10 @@ int main(int argc, char** argv) {
             try {
                 if (store.add(mime, data)) {
                     if (w.list.selectedItems().size() > 1 || w.review.isChecked() ||
-                        w.list.currentRow() > 0)
+                        w.list.currentRow() > 0) {
+                        w.dirty = true;
                         w.summary.setText("New clips saved   ·   Ctrl+R to refresh");
-                    else
+                    } else
                         w.refresh();
                 }
             } catch (...) {

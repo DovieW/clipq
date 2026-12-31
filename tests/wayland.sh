@@ -13,6 +13,7 @@ trap "kill $kwin 2>/dev/null || true" EXIT
 export WAYLAND_DISPLAY=clipq-test
 for i in {1..80}; do test ! -S "$HOME/clipq-test" || break; sleep .1; done
 test -S "$HOME/clipq-test" || { tail "$HOME/kwin.log"; exit 1; }
+if "$1" activate; then exit 1; fi
 "$1" --background &
 app=$!
 sleep 1
@@ -22,7 +23,7 @@ kill -0 "$app"
 "$1" status | grep -q "\"protectSecrets\":false"
 "$1" --background
 if "$1" latest-image >"$HOME/empty"; then exit 1; fi
-"$1" show
+"$1" activate
 sleep .2
 "$1" status | grep -q "\"visible\":true"
 wl-copy --type text/plain "Example one"

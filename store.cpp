@@ -257,3 +257,9 @@ int Store::count() {
     q.next();
     return q.value(0).toInt();
 }
+
+int Store::dataVersion() {
+    auto q = run("PRAGMA data_version");
+    q.next();
+    return q.value(0).toInt();
+}

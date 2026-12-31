@@ -96,6 +96,16 @@ class Dictations final : public QWidget {
     }
 
   public:
+    void navigate(int step) {
+        int n = rows.count();
+        for (int distance = 1; distance <= n; ++distance) {
+            int i = (rows.currentRow() + distance * step + n) % n;
+            if (!rows.item(i)->isHidden()) {
+                rows.setCurrentRow(i, QItemSelectionModel::ClearAndSelect);
+                break;
+            }
+        }
+    }
     void focusSearch() {
         search.setFocus();
         search.selectAll();
@@ -132,18 +142,6 @@ class Dictations final : public QWidget {
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(12);
         search.setClearButtonEnabled(true);
-        for (auto direction : {Qt::Key_Up, Qt::Key_Down}) {
-            auto shortcut = new QShortcut(QKeySequence(direction), &search);
-            shortcut->setContext(Qt::WidgetShortcut);
-            connect(shortcut, &QShortcut::activated, this, [this, direction] {
-                int step = direction == Qt::Key_Up ? -1 : 1;
-                for (int i = rows.currentRow() + step; i >= 0 && i < rows.count(); i += step)
-                    if (!rows.item(i)->isHidden()) {
-                        rows.setCurrentRow(i);
-                        break;
-                    }
-            });
-        }
         copy.setObjectName("copy");
         search.setPlaceholderText("Search loaded Kol previews");
         layout->addWidget(&search);

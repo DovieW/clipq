@@ -37,4 +37,5 @@ class Store {
     void remove(const QList<qint64>& ids);
     void scan();
     int count();
+    int dataVersion();
 };
