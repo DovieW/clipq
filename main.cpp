@@ -1,5 +1,6 @@
 #include "dictations.h"
 #include "display_time.h"
+#include "paste.h"
 #include "store.h"
 #include "wayland.h"
 #include <QLocalServer>
@@ -42,7 +43,7 @@ class PickerCombo : public QComboBox {
         QComboBox::paintEvent(event);
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(QPen(QColor("#b9b7ce"), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.setPen(QPen(QColor("#8b949e"), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         painter.translate(width() - 16, height() / 2);
         painter.drawPolyline(QPolygon{{-4, -2}, {0, 2}, {4, -2}});
     }
@@ -58,6 +59,10 @@ class Window : public QWidget {
     QString kol;
     bool testing;
     QLineEdit search;
+    QPushButton pin, tag, onlyPins, tagFilter;
+    QString activeTag;
+    QLabel tagLabel;
+    quint64 pasteRequest = 0;
     PickerCombo filter, order;
     QListWidget list;
     QStackedWidget pane;
@@ -66,7 +71,7 @@ class Window : public QWidget {
     QLabel meta, summary, status, empty;
     QPushButton review{"Review secrets"}, pause{"Pause"}, copy{"Copy"}, erase{"Delete"},
         more{"Load more"}, reveal{"Reveal"}, rescan{"Rescan"};
-    QSlider slider{Qt::Horizontal};
+    ui::Views* views;
     QTimer timer;
     QSettings prefs;
     QSystemTrayIcon tray;
@@ -86,11 +91,11 @@ class Window : public QWidget {
         auto top = new QHBoxLayout;
         tabs.setExpanding(false);
         tabs.setDrawBase(false);
-        tabs.addTab("Clipboard");
+        tabs.addTab(ui::icon(ui::Clipboard), "Clipboard");
         kol = QStandardPaths::findExecutable(
             "kol", {QDir::homePath() + "/.local/bin", "/usr/local/bin", "/usr/bin"});
         if (!kol.isEmpty())
-            tabs.addTab("Dictations");
+            tabs.addTab(ui::icon(ui::Mic), "Dictations");
         top->addWidget(&tabs);
         top->addStretch();
         top->addWidget(&status);
@@ -123,11 +128,30 @@ class Window : public QWidget {
         auto tools = new QHBoxLayout;
         search.setPlaceholderText("Search clipboard    Ctrl+F");
         search.setClearButtonEnabled(true);
+        ui::searchIcon(search);
+        ui::button(erase, ui::Trash, "Delete selected clips (Delete)", QColor("#ff7b72"));
+        ui::button(copy, ui::Copy, "Copy without pasting", Qt::white);
+        ui::button(pause, ui::Pause, "Pause recording");
+        ui::button(review, ui::Shield);
+        ui::button(rescan, ui::Refresh, "Rescan history");
+        ui::button(more, ui::More);
+        ui::button(reveal, ui::Eye);
+
         filter.addItems({"All types", "Text", "Image", "Link", "Files", "HTML"});
         filter.setAccessibleName("Filter by type");
         order.addItems({"Newest first", "Largest first"});
         order.setAccessibleName("Sort history");
+        for (int i = 0; i < filter.count(); ++i)
+            filter.setItemIcon(i, ui::icon(ui::Filter));
+        for (int i = 0; i < order.count(); ++i)
+            order.setItemIcon(i, ui::icon(ui::Sort));
         tools->addWidget(&search, 1);
+        ui::button(onlyPins, ui::Pin, "Show pinned clips");
+        onlyPins.setCheckable(true);
+        ui::button(tagFilter, ui::Tag, "Filter by tag");
+        tagFilter.setCheckable(true);
+        tools->addWidget(&onlyPins);
+        tools->addWidget(&tagFilter);
         tools->addWidget(&filter);
         tools->addWidget(&order);
         base->addLayout(tools);
@@ -144,6 +168,10 @@ class Window : public QWidget {
         layout->setContentsMargins(16, 16, 16, 16);
         meta.setWordWrap(true);
         layout->addWidget(&meta);
+        tagLabel.setTextFormat(Qt::PlainText);
+        tagLabel.setWordWrap(true);
+        tagLabel.setStyleSheet("color:#58a6ff");
+        layout->addWidget(&tagLabel);
         layout->addWidget(&pane, 1);
         pane.addWidget(&empty);
         pane.addWidget(&image);
@@ -152,7 +180,12 @@ class Window : public QWidget {
         empty.setWordWrap(true);
         text.setReadOnly(true);
         auto actions = new QHBoxLayout;
+        ui::button(pin, ui::Pin, "Pin clip");
+        pin.setCheckable(true);
+        ui::button(tag, ui::Tag, "Edit tags");
         actions->addWidget(&erase);
+        actions->addWidget(&pin);
+        actions->addWidget(&tag);
         actions->addStretch();
         actions->addWidget(&reveal);
         actions->addWidget(&copy);
@@ -165,47 +198,45 @@ class Window : public QWidget {
         foot->addWidget(&summary);
         foot->addWidget(&more);
         foot->addStretch();
-        foot->addWidget(new QLabel("Row size"));
-        slider.setRange(32, 144);
-        slider.setValue(test ? 46 : prefs.value("rowSize", 46).toInt());
-        slider.setAccessibleName("History row size");
-        slider.setFixedWidth(98);
-        foot->addWidget(&slider);
+        views = new ui::Views(list, test ? 1 : prefs.value("clipboardView", 1).toInt(), [this](int i) {
+            if (!testing)
+                prefs.setValue("clipboardView", i);
+        });
+        foot->addWidget(views);
         base->addLayout(foot);
         review.setCheckable(true);
         rescan.hide();
         copy.setObjectName("copy");
         erase.setObjectName("erase");
         setStyleSheet(R"(
-        QWidget{background:#111217;color:#f1eff8;font:14px "Noto Sans"}
-        QLabel{background:transparent;color:#aaa9bc;font-size:13px}
-        QTabBar::tab{padding:10px 13px;color:#a3a2b5;font-size:16px;font-weight:600;border-bottom:2px solid transparent}
-        QTabBar::tab:selected{color:#ded6ff;border-color:#ad93ff}
-        QTabBar::tab:hover{color:white}
-        QLineEdit,QComboBox{background:#20212b;border:1px solid #323341;border-radius:8px;padding:8px 11px}
+        QWidget{background:#0d1117;color:#e6edf3;font:14px "Noto Sans";selection-background-color:#1f6feb;selection-color:white}
+        QLabel{background:transparent;color:#a3adb8;font-size:13px}
+        QTabBar::tab{padding:8px 11px;color:#a3adb8;font-weight:600;border-bottom:2px solid transparent}
+        QTabBar::tab:selected{color:#e6edf3;border-color:#58a6ff}
+        QTabBar::tab:hover{background:#161b22}
+        QLineEdit,QComboBox{background:#161b22;border:1px solid #30363d;border-radius:4px;padding:6px 9px}
         QComboBox::drop-down{border:none;width:22px}
         QLineEdit{font-size:15px}
-        QLineEdit:focus,QComboBox:focus{border-color:#9984e7}
-        QPushButton{background:transparent;color:#c1bfd1;border:1px solid transparent;border-radius:7px;padding:6px 10px}
-        QPushButton:hover,QPushButton:focus{background:#2d2e3c;color:white}
-        QPushButton:checked{background:#393154;color:#eee7ff}
-        QPushButton#copy{background:#bca9ff;color:#171128;font-weight:bold;padding:7px 18px}
-        QPushButton#copy:hover{background:#d0c2ff}
-        QPushButton#erase{color:#ff9f9e}
-        QPushButton:disabled,QPushButton#copy:disabled,QPushButton#erase:disabled{color:#807f91;background:transparent}
-        QListWidget{border:none;outline:none;background:#111217}
-        QListWidget::item{padding:0 10px;border-radius:7px;color:#d8d7e1}
-        QListWidget::item:hover{background:#222330}
-        QListWidget::item:selected{background:#393154;color:#f5f1ff}
-        QFrame#side{border:1px solid #31313d;border-radius:12px;background:#1b1c24}
+        QLineEdit:focus,QComboBox:focus{border-color:#58a6ff}
+        QPushButton{background:transparent;color:#c9d1d9;border:1px solid transparent;border-radius:4px;padding:5px 7px}
+        QPushButton:hover{background:#21262d;color:white}
+        QPushButton#view{background:#161b22;border:1px solid #30363d;border-radius:0;padding:0}
+        QPushButton#view:hover{background:#21262d}
+        QPushButton:checked,QPushButton#view:checked{background:#193452;border-color:#58a6ff}
+        QPushButton#copy{background:#1f6feb;border-color:#388bfd;padding:0}
+        QPushButton#copy:hover{background:#1158c7}
+        QPushButton#erase:hover{background:#3b1e23}
+        QPushButton:disabled,QPushButton#copy:disabled{background:transparent;border-color:transparent;color:#8b949e}
+        QPushButton:focus,QPushButton#view:focus,QPushButton#copy:focus{border-color:#e6edf3}
+        QListWidget{border:none;outline:none;background:#0d1117}
+        QFrame#side{border:1px solid #30363d;border-radius:4px;background:#161b22}
         QStackedWidget,QPlainTextEdit{background:transparent;border:none;font-size:16px}
         QScrollBar:vertical{background:transparent;width:8px}
-        QScrollBar::handle:vertical{background:#464656;min-height:24px;border-radius:4px}
+        QScrollBar::handle:vertical{background:#484f58;min-height:24px;border-radius:2px}
+        QScrollBar::handle:vertical:hover{background:#8b949e}
         QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0}
         QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent}
         QSplitter::handle{background:transparent}
-        QSlider::groove:horizontal{background:#383746;height:4px}
-        QSlider::handle:horizontal{background:#bca9ff;width:14px;margin:-5px 0;border-radius:7px}
         )");
         timer.setSingleShot(true);
         timer.setInterval(120);
@@ -217,16 +248,15 @@ class Window : public QWidget {
         connect(&timer, &QTimer::timeout, this, [this] { refresh(); });
         connect(&filter, &QComboBox::currentIndexChanged, this, [this] { refresh(); });
         connect(&order, &QComboBox::currentIndexChanged, this, [this] { refresh(); });
-        connect(&slider, &QSlider::valueChanged, this, [this, test](int v) {
-            if (!test)
-                prefs.setValue("rowSize", v);
-            sizeRows();
-        });
         connect(&more, &QPushButton::clicked, this, [this] { refresh(true); });
         connect(&review, &QPushButton::toggled, this, [this](bool on) {
-            if (on)
+            if (on) {
+                activeTag.clear();
+                onlyPins.setChecked(false);
                 store.scan();
+            }
             rescan.setVisible(on);
+            ui::button(review, on ? ui::Check : ui::Shield);
             review.setText(on ? "Done" : "Review secrets");
             search.clear();
             filter.setCurrentIndex(0);
@@ -237,7 +267,64 @@ class Window : public QWidget {
             refresh();
         });
         connect(&list, &QListWidget::itemSelectionChanged, this, [this] { preview(); });
-        connect(&list, &QListWidget::itemDoubleClicked, &copy, &QPushButton::click);
+        connect(&list, &QListWidget::itemClicked, this, [this](auto item) {
+            if (QApplication::keyboardModifiers() == Qt::NoModifier && item->isSelected() &&
+                item->data(Qt::UserRole).toLongLong() == current.id)
+                copyCurrent(true);
+        });
+        list.setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(&list, &QListWidget::customContextMenuRequested, this, [this](QPoint pos) {
+            auto item = list.itemAt(pos);
+            if (!item)
+                return;
+            list.setCurrentItem(item, QItemSelectionModel::ClearAndSelect);
+            QMenu actions(this);
+            auto add = [&](QPushButton& b, QString label) {
+                auto action = actions.addAction(b.icon(), label, &b, &QPushButton::click);
+                action->setEnabled(b.isEnabled());
+            };
+            add(copy, "Copy without pasting");
+            add(pin, pin.toolTip());
+            add(tag, "Edit tags");
+            actions.addSeparator();
+            add(erase, "Delete");
+            actions.exec(list.viewport()->mapToGlobal(pos));
+        });
+        connect(&onlyPins, &QPushButton::toggled, this, [this] { refresh(); });
+        connect(&tagFilter, &QPushButton::clicked, this, [this] {
+            QMenu menu(this);
+            auto all = menu.addAction("All tags");
+            auto tags = store.tags();
+            if (tags.isEmpty())
+                menu.addAction("Add tags from the preview")->setEnabled(false);
+            for (auto name : tags)
+                menu.addAction(name)->setData(name);
+            auto picked = menu.exec(tagFilter.mapToGlobal(QPoint(0, tagFilter.height())));
+            if (picked) {
+                activeTag = picked == all ? QString() : picked->data().toString();
+                refresh();
+            }
+            tagFilter.setChecked(!activeTag.isEmpty());
+        });
+        connect(&pin, &QPushButton::clicked, this, [this](bool on) {
+            auto id = current.id;
+            if (!id)
+                return;
+            store.pin(id, on);
+            refresh(false, id);
+        });
+        connect(&tag, &QPushButton::clicked, this, [this] {
+            auto id = current.id;
+            if (!id)
+                return;
+            bool ok = false;
+            QString names = QInputDialog::getText(this, "Edit tags", "Tags separated by commas",
+                                                  QLineEdit::Normal, current.tags.join(", "), &ok);
+            if (ok) {
+                store.setTags(id, names.split(','));
+                refresh(false, id);
+            }
+        });
         connect(&reveal, &QPushButton::clicked, this, [this] { preview(true); });
         connect(&copy, &QPushButton::clicked, this, [this] { copyCurrent(); });
         connect(&erase, &QPushButton::clicked, this, [this] {
@@ -257,7 +344,8 @@ class Window : public QWidget {
         });
         connect(&pause, &QPushButton::clicked, this, [this] {
             paused = !paused;
-            pause.setText(paused ? "Resume" : "Pause");
+            ui::button(pause, paused ? ui::Resume : ui::Pause,
+                       paused ? "Resume recording" : "Pause recording");
             updateStatus();
         });
         auto key = [this](QKeySequence k, auto fn) {
@@ -286,9 +374,9 @@ class Window : public QWidget {
         });
         auto copyActive = [this] {
             if (tabs.currentIndex())
-                dictations->activateCopy();
+                dictations->activatePaste();
             else
-                copy.click();
+                copyCurrent(true);
         };
         key(Qt::Key_Return, copyActive);
         key(Qt::Key_Enter, copyActive);
@@ -350,6 +438,7 @@ class Window : public QWidget {
     void reloadKol() {
         clearKol();
         dictations = new Dictations(pages, kol);
+        dictations->paste = [this] { finishPaste(); };
         kolLayout->addWidget(dictations);
         dictations->focusSearch();
     }
@@ -367,6 +456,7 @@ class Window : public QWidget {
             prefs.setValue("windowSize", e->size());
     }
     void open() {
+        ++pasteRequest;
         tabs.setCurrentIndex(0);
         auto screenAtCursor = QGuiApplication::screenAt(QCursor::pos());
         auto area = (screenAtCursor ? screenAtCursor : screen())->availableGeometry();
@@ -381,24 +471,27 @@ class Window : public QWidget {
         search.selectAll();
     }
     void updateStatus() { status.setText(!working ? "Recorder unavailable" : paused ? "Paused" : ""); }
-    void sizeRows() {
-        int h = slider.value();
-        list.setIconSize({h - 12, h - 12});
-        for (int i = 0; i < list.count(); i++)
-            list.item(i)->setSizeHint({0, h});
-    }
-    void refresh(bool append = false) {
+    void refresh(bool append = false, qint64 keep = 0) {
+        if (!activeTag.isEmpty() && !store.tags().contains(activeTag, Qt::CaseInsensitive))
+            activeTag.clear();
+        tagFilter.setChecked(!activeTag.isEmpty());
+        tagFilter.setToolTip(activeTag.isEmpty() ? "Filter by tag" : "Filter by tag · " + activeTag);
+        int preferred = 0;
         QSignalBlocker block(list);
         timer.stop();
         if (!append)
             list.clear();
         auto rows = store.find(search.text(), filter.currentIndex() ? filter.currentText() : QString(),
-                               review.isChecked(), order.currentIndex(), list.count());
+                               review.isChecked(), order.currentIndex(), list.count(), activeTag,
+                               onlyPins.isChecked());
         for (auto& c : rows) {
             const auto title = c.needsReveal(review.isChecked()) ? QString("Hidden clip")
                                : c.type == "Image"               ? QString()
                                                                  : c.text.simplified();
+            if (c.id == keep)
+                preferred = list.count();
             auto item = new QListWidgetItem(title, &list);
+            item->setData(Qt::UserRole + 2, c.pinned);
             if (c.type == "Image")
                 item->setData(Qt::AccessibleTextRole, "Image");
             item->setData(Qt::UserRole, c.id);
@@ -408,11 +501,16 @@ class Window : public QWidget {
                 item->setIcon(pix);
             }
         }
-        sizeRows();
+        views->apply();
         more.setVisible(rows.size() == 100);
         summary.setText(QString("%1 shown   ·   %2 saved").arg(list.count()).arg(store.count()));
         if (!append && list.count())
-            list.setCurrentRow(0);
+            list.setCurrentRow(preferred);
+        if (!activeTag.isEmpty()) {
+            summary.setTextFormat(Qt::PlainText);
+            summary.setText("#" + activeTag.left(18) + "  ·  " + QString::number(list.count()) +
+                            " shown");
+        }
         preview();
     }
     void preview(bool showSecret = false) {
@@ -423,6 +521,13 @@ class Window : public QWidget {
         erase.setEnabled(!selected.empty());
         reveal.setVisible(hidden);
         copy.setEnabled(current.id && !hidden);
+        pin.setEnabled(current.id);
+        pin.setChecked(current.pinned);
+        pin.setToolTip(current.pinned ? "Unpin clip" : "Pin clip");
+        pin.setAccessibleName(pin.toolTip());
+        tag.setEnabled(current.id);
+        tagLabel.setVisible(!current.tags.isEmpty() && !hidden);
+        tagLabel.setText("#" + current.tags.join("   #").left(100));
         const auto format = current.type == "Image" ? current.text : current.type;
         meta.setText(current.id
                          ? format + "    " + sizeLabel(current.bytes) + "    " + previewTime(current.time)
@@ -452,7 +557,26 @@ class Window : public QWidget {
             pane.setCurrentWidget(&text);
         }
     }
-    void copyCurrent() {
+    void finishPaste() {
+        auto request = ++pasteRequest;
+        QPointer<const QMimeData> data = QApplication::clipboard()->mimeData();
+        hide();
+        QTimer::singleShot(120, this, [this, request, data] {
+            if (isVisible() || request != pasteRequest || !data ||
+                data != QApplication::clipboard()->mimeData())
+                return;
+            if (!sendPaste()) {
+                if (tray.isVisible())
+                    tray.showMessage("clipq",
+                                     "Copied. Use Ctrl+V to paste. Automatic paste needs ydotool.");
+                else {
+                    open();
+                    summary.setText("Copied · Paste with Ctrl+V");
+                }
+            }
+        });
+    }
+    void copyCurrent(bool paste = false) {
         if (!current.id || !copy.isEnabled() || timer.isActive())
             return;
         auto data = new QMimeData;
@@ -464,7 +588,9 @@ class Window : public QWidget {
         data->setData("application/x-clipq-origin", "1");
         QApplication::clipboard()->setMimeData(data);
         summary.setText("Copied    ·    Paste with Ctrl+V");
-        if (tray.isVisible())
+        if (paste)
+            finishPaste();
+        else if (tray.isVisible())
             hide();
     }
     void hideEvent(QHideEvent* e) override {
@@ -558,6 +684,12 @@ int selfTest(QString screenshot) {
         w.updateStatus();
         w.show();
         qApp->processEvents();
+        auto id = w.current.id;
+        w.pin.click();
+        VERIFY(s.get(id).pinned && s.find({}, {}, false, false, 0, {}, true).size() == 1)
+        s.setTags(id, {" Sample ", "sample", "art", ""});
+        VERIFY(s.tags(id).size() == 2 && s.find({}, "Image", false, false, 0, "ART").size() == 1)
+        w.refresh();
         VERIFY(w.pane.currentWidget() == &w.image)
         VERIFY(w.size() == pickerSize(w.screen()->availableSize()))
         VERIFY(w.status.text().isEmpty())
@@ -587,14 +719,21 @@ int selfTest(QString screenshot) {
         VERIFY(w.copy.isEnabled() && w.reveal.isHidden())
         protectSecrets = true;
         w.review.click();
-        w.slider.setValue(100);
-        VERIFY(w.list.item(0)->sizeHint().height() == 100)
+        w.views->select(4);
+        VERIFY(w.list.item(0)->sizeHint().height() >= 124)
         w.filter.setCurrentText("Link");
         VERIFY(w.list.count() == 1)
         VERIFY(legacy.exec("UPDATE items SET reason='Review suggested' WHERE kind='Image'"))
     }
     Store reopened(file);
     VERIFY(reopened.count() == 6)
+    VERIFY(reopened.find().first().pinned && reopened.tags().size() == 2)
+    VERIFY(reopened.add("text/plain", "newer sample"))
+    VERIFY(reopened.find().first().pinned)
+    auto newer = reopened.find("newer sample").first().id;
+    reopened.setTags(newer, {"temporary"});
+    reopened.remove({newer});
+    VERIFY(reopened.tags().size() == 2)
     VERIFY(reopened.find({}, "Image", true).isEmpty())
     VERIFY(!reopened.find({}, "Image").first().thumb.isEmpty())
     VERIFY(reopened.find({}, {}, true).size() == 1)
@@ -622,7 +761,7 @@ int main(int argc, char** argv) {
     umask(0077);
 #endif
     if (argc == 2 && QByteArray(argv[1]) == "--version") {
-        puts("clipq 0.1.5");
+        puts("clipq 0.1.6");
         return 0;
     }
     if (argc == 2 && QByteArray(argv[1]) == "--help") {
@@ -651,7 +790,7 @@ int main(int argc, char** argv) {
     Application app(argc, argv);
     app.setApplicationName("clipq");
     app.setOrganizationName("clipq");
-    app.setApplicationVersion("0.1.5");
+    app.setApplicationVersion("0.1.6");
     app.setDesktopFileName("clipq");
     try {
         QString action = app.arguments().value(1, "show");

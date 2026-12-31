@@ -1,4 +1,5 @@
 #pragma once
+#include "controls.h"
 #include "display_time.h"
 #include "store.h"
 
@@ -7,11 +8,12 @@ class Dictations final : public QWidget {
     QString program;
     QLineEdit search;
     QListWidget rows;
+    ui::Views* views;
     QPlainTextEdit body;
     QPushButton more{"Load older"}, copy{"Copy text"}, reveal{"Reveal"};
     QLabel info, timestamp;
     int offset = 0;
-    int generation = 0;
+    int generation = 0, pendingPaste = -1;
     QString transcript;
     void fetch(QStringList args, std::function<void(QJsonValue)> ready) {
         auto proc = new QProcess(this);
@@ -56,8 +58,8 @@ class Dictations final : public QWidget {
                 auto item = new QListWidgetItem(label, &rows);
                 item->setData(Qt::UserRole + 1, obj["created"].toInteger());
                 item->setData(Qt::UserRole, id);
-                item->setSizeHint({0, 44});
             }
+            views->apply();
             more.setEnabled(true);
             more.setVisible(page.size() == 50);
             info.setText(rows.count() ? QString("%1 loaded from Kol").arg(rows.count())
@@ -79,6 +81,7 @@ class Dictations final : public QWidget {
     }
     void reset() {
         ++generation;
+        pendingPaste = -1;
         timestamp.clear();
         timestamp.hide();
         transcript.clear();
@@ -97,7 +100,27 @@ class Dictations final : public QWidget {
         search.setFocus();
         search.selectAll();
     }
-    void activateCopy() { copy.click(); }
+    std::function<void()> paste;
+    void activatePaste() {
+        if (!isVisible() || !window()->isActiveWindow() || !paste)
+            return;
+        if (!copy.isEnabled()) {
+            if (transcript.isEmpty() && rows.currentItem()) {
+                pendingPaste = generation;
+                QTimer::singleShot(800, this, [this, id = generation] {
+                    if (id == pendingPaste)
+                        pendingPaste = -1;
+                });
+            }
+            return;
+        }
+        pendingPaste = -1;
+        copy.click();
+        QTimer::singleShot(0, this, [this, id = generation] {
+            if (id == generation && isVisible())
+                paste();
+        });
+    }
     bool clearQuery() {
         if (search.text().isEmpty())
             return false;
@@ -146,6 +169,13 @@ class Dictations final : public QWidget {
         foot->addWidget(&info);
         foot->addWidget(&more);
         foot->addStretch();
+        views = new ui::Views(rows, QSettings().value("dictationsView", 1).toInt(),
+                              [](int i) { QSettings().setValue("dictationsView", i); });
+        foot->addWidget(views);
+        ui::button(copy, ui::Copy, "Copy without pasting", Qt::white);
+        ui::button(more, ui::More);
+        ui::button(reveal, ui::Eye);
+        ui::searchIcon(search);
         auto actions = new QHBoxLayout;
         actions->addStretch();
         actions->addWidget(&reveal);
@@ -174,8 +204,11 @@ class Dictations final : public QWidget {
                 if (protectSecrets && !risk(transcript).isEmpty()) {
                     body.setPlainText("Possible sensitive text");
                     reveal.show();
-                } else
+                } else {
                     display();
+                    if (pendingPaste == generation && copy.isEnabled())
+                        activatePaste();
+                }
             });
         });
         connect(&reveal, &QPushButton::clicked, this, [this] { display(); });
@@ -186,7 +219,10 @@ class Dictations final : public QWidget {
             QApplication::clipboard()->setMimeData(data);
             info.setText("Copied to system clipboard");
         });
-        connect(&rows, &QListWidget::itemDoubleClicked, &copy, &QPushButton::click);
+        connect(&rows, &QListWidget::itemClicked, this, [this](auto item) {
+            if (QApplication::keyboardModifiers() == Qt::NoModifier && item == rows.currentItem())
+                activatePaste();
+        });
         focusSearch();
         load();
     }

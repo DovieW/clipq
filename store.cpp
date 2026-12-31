@@ -68,9 +68,17 @@ Store::Store(QString path) {
     if (!db.open())
         throw std::runtime_error("Cannot open local database");
     run("PRAGMA secure_delete=ON");
+    run("PRAGMA foreign_keys=ON");
     run("PRAGMA temp_store=MEMORY");
     run("CREATE TABLE IF NOT EXISTS items(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, body TEXT, "
         "mime TEXT, payload BLOB, thumb BLOB, bytes INTEGER, created INTEGER, reason TEXT)");
+    if (!db.record("items").contains("pinned"))
+        run("ALTER TABLE items ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0");
+    run("CREATE INDEX IF NOT EXISTS by_pin ON items(pinned,id)");
+    run("CREATE INDEX IF NOT EXISTS by_pin_size ON items(pinned,bytes,id)");
+    run("CREATE TABLE IF NOT EXISTS tags(item INTEGER REFERENCES items(id) ON DELETE CASCADE,tag TEXT "
+        "NOT NULL COLLATE NOCASE, PRIMARY KEY(item,tag))");
+    run("CREATE INDEX IF NOT EXISTS by_tag ON tags(tag,item)");
     run("CREATE INDEX IF NOT EXISTS by_kind ON items(kind,id)");
     run("CREATE INDEX IF NOT EXISTS by_size ON items(bytes,id)");
     run("CREATE INDEX IF NOT EXISTS for_review ON items(id) WHERE length(reason)>0");
@@ -132,8 +140,10 @@ bool Store::add(QString mime, QByteArray data) {
          !protectSecrets || type == "Image" ? QString() : risk(body, true)});
     return true;
 }
-QList<Clip> Store::find(QString term, QString type, bool audit, bool largest, int offset) {
-    QString sql = "SELECT id,kind,substr(body,1,220),mime,thumb,bytes,created,reason FROM items WHERE 1";
+QList<Clip> Store::find(QString term, QString type, bool audit, bool largest, int offset, QString tag,
+                        bool pinnedOnly) {
+    QString sql =
+        "SELECT id,kind,substr(body,1,220),mime,thumb,bytes,created,reason,pinned FROM items WHERE 1";
     QVariantList args;
     if (!term.isEmpty()) {
         if (term.toUcs4().size() >= 3) {
@@ -150,7 +160,13 @@ QList<Clip> Store::find(QString term, QString type, bool audit, bool largest, in
     }
     if (audit)
         sql += " AND length(reason)>0";
-    sql += largest ? " ORDER BY bytes DESC,id DESC" : " ORDER BY id DESC";
+    if (pinnedOnly)
+        sql += " AND pinned=1";
+    if (!tag.isEmpty()) {
+        sql += " AND id IN (SELECT item FROM tags WHERE tag=?)";
+        args << tag;
+    }
+    sql += largest ? " ORDER BY pinned DESC,bytes DESC,id DESC" : " ORDER BY pinned DESC,id DESC";
     auto q = run(sql + " LIMIT 100 OFFSET ?", args << offset);
     QList<Clip> list;
     while (q.next())
@@ -162,11 +178,13 @@ QList<Clip> Store::find(QString term, QString type, bool audit, bool largest, in
                          {},
                          q.value(4).toByteArray(),
                          q.value(5).toLongLong(),
-                         q.value(6).toLongLong()});
+                         q.value(6).toLongLong(),
+                         q.value(8).toBool(),
+                         {}});
     return list;
 }
 Clip Store::get(qint64 id) {
-    auto q = run("SELECT kind,body,mime,reason,payload,bytes,created FROM items WHERE id=?", {id});
+    auto q = run("SELECT kind,body,mime,reason,payload,bytes,created,pinned FROM items WHERE id=?", {id});
     if (!q.next())
         return {};
     return {id,
@@ -177,7 +195,35 @@ Clip Store::get(qint64 id) {
             q.value(4).toByteArray(),
             {},
             q.value(5).toLongLong(),
-            q.value(6).toLongLong()};
+            q.value(6).toLongLong(),
+            q.value(7).toBool(),
+            tags(id)};
+}
+void Store::pin(qint64 id, bool value) {
+    run("UPDATE items SET pinned=? WHERE id=?", {int(value), id});
+}
+QStringList Store::tags(qint64 id) {
+    auto q = id ? run("SELECT tag FROM tags WHERE item=? ORDER BY tag", {id})
+                : run("SELECT DISTINCT tag FROM tags ORDER BY tag");
+    QStringList result;
+    while (q.next())
+        result << q.value(0).toString();
+    return result;
+}
+void Store::setTags(qint64 id, QStringList tags) {
+    run("BEGIN");
+    try {
+        run("DELETE FROM tags WHERE item=?", {id});
+        for (auto tag : tags) {
+            tag = tag.simplified();
+            if (!tag.isEmpty())
+                run("INSERT OR IGNORE INTO tags(item,tag) VALUES(?,?)", {id, tag});
+        }
+        run("COMMIT");
+    } catch (...) {
+        run("ROLLBACK");
+        throw;
+    }
 }
 void Store::remove(const QList<qint64>& ids) {
     run("BEGIN");
